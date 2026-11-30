@@ -11,6 +11,7 @@ Web App zum Ansehen von IFC Modellen im Browser und auf dem iPad. Die IFC Dateie
 - Luftbild, Landeskarte und Amtliche Vermessung von swisstopo als Gelände im 3D
 - Pläne als PDF unter dem Modell: GeoPDF in LV95 werden automatisch platziert, andere Pläne automatisch über die Parzellen-, Gebäude- und Hausnummern auf dem Plan (Suchdienste von geo.admin.ch) oder mit zwei Passpunkten eingepasst; danach Feinabgleich an den Gebäuden der Amtlichen Vermessung, Verschieben mit einem Punkt und Zurück
 - Amtliche Vermessung als WMS von geodienste.ch unter dem Modell, im Bereich Karte, das Bild folgt der Ansicht
+- Werkleitungen der Stadt Zürich (GDI, nur im Netz der Stadt): Wasser, Abwasser, Gas, Elektro und Telekom, Wärme, Fernwärme, VBZ und Verkehr als WMS über der Amtlichen Vermessung, je Medium einschaltbar, das Bild folgt der Ansicht; nicht verbindlich, keine Grundlage für Grabarbeiten
 - Punktwolken als LAZ oder LAS in LV95, auch direkt als ZIP Download, mit Farbe nach Klasse, Höhe oder Intensität und Klassenfilter
 
 ## Auf GitHub Pages veröffentlichen
