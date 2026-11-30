@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="author" content="Caglar Baysal">
+<title>WVZ Werkleitungen WMS Test</title>
+<style>
+  body{font:13px Segoe UI,Arial,sans-serif;margin:0;display:flex;height:100vh;color:#1e293b}
+  #seite{width:430px;padding:12px;overflow:auto;border-right:1px solid #cbd5e1;background:#f8fafc}
+  h1{font-size:16px;margin:0 0 8px}
+  label{display:block;margin:6px 0 2px;font-weight:600}
+  input[type=number],textarea{width:100%;box-sizing:border-box;font:12px Consolas,monospace}
+  textarea{height:150px}
+  button{margin:8px 6px 0 0;padding:6px 10px;cursor:pointer}
+  table{border-collapse:collapse;width:100%;margin-top:10px;font-size:12px}
+  td,th{border:1px solid #cbd5e1;padding:3px 4px;vertical-align:top}
+  .ok{color:#15803d;font-weight:600}.no{color:#b91c1c;font-weight:600}.wait{color:#64748b}
+  #karte{flex:1;position:relative;background:#fff}
+  #karte canvas{position:absolute;inset:0;margin:auto;max-width:100%;max-height:100%;border:1px solid #cbd5e1}
+  #log{white-space:pre-wrap;font:11px Consolas,monospace;background:#0f172a;color:#e2e8f0;padding:8px;margin-top:10px;max-height:260px;overflow:auto}
+  .hinweis{font-size:11px;color:#475569;margin-top:6px}
+</style>
+</head>
+<body>
+<div id="seite">
+  <h1>WVZ Werkleitungen WMS Test</h1>
+  <div class="hinweis">Prüft, ob die WMS Dienste der GDI Stadt Zürich (Intranet) von dieser Seite aus ohne Anmeldung geladen werden können, so wie es der IFC Viewer bräuchte. Es werden keine Daten gespeichert oder weitergegeben.</div>
+  <label>Mitte E / N (LV95)</label>
+  <input type="number" id="e" value="2682604" step="1"> <input type="number" id="n" value="1247749" step="1">
+  <label>Breite Ausschnitt [m]</label>
+  <input type="number" id="b" value="120" step="10">
+  <label>WMS Basis</label>
+  <input type="text" id="basis" value="https://gdi.intra.stzh.ch/wms/geoserver/" style="width:100%;box-sizing:border-box;font:12px Consolas,monospace">
+  <label>Dienste (einer pro Zeile)</label>
+  <textarea id="dienste">WVZ_Leitungskataster
+ERZ_Abwasser_Werkleitungsdaten
+EWZ_Werkleitungsdaten_Elektrizitaet_und_Telekommunikation
+EWZ_Werkleitungsdaten_Waermeversorgung
+Energie_360__Werkleitungsdaten_Fernwaerme
+Gasleitungen_Energie_360__AG
+VBZ_Infrastruktur
+DAV_Werkleitungen</textarea>
+  <button id="start">Test starten</button><button id="kopieren">Ergebnis kopieren</button>
+  <table><thead><tr><th>Ein</th><th>Dienst</th><th>Capabilities</th><th>GetMap</th><th>WebGL</th></tr></thead><tbody id="tab"></tbody></table>
+  <div id="log"></div>
+</div>
+<div id="karte"><canvas id="cv" width="1024" height="1024"></canvas></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const PX = 1024;
+let bilder = {};      // dienst -> ImageBitmap
+let aktiv = {};       // dienst -> bool
+const logz = [];
+function log(t){ logz.push(t); $('log').textContent = logz.join('\n'); }
+
+function bbox(){
+  const e = +$('e').value, n = +$('n').value, h = +$('b').value / 2;
+  return [e - h, n - h, e + h, n + h];
+}
+
+// Ebenenname aus den Capabilities waehlen
+function ebene(xml, dienst){
+  const doc = new DOMParser().parseFromString(xml, 'text/xml');
+  const layers = [...doc.getElementsByTagName('Layer')];
+  const namen = layers.map(l => {
+    const nm = [...l.children].find(c => c.localName === 'Name');
+    return nm ? nm.textContent.trim() : null;
+  }).filter(Boolean);
+  const wunsch = dienst.replace(/_+/g, ' ').trim();
+  const treffer = namen.find(x => x.toLowerCase() === wunsch.toLowerCase());
+  return { wahl: treffer || namen[0] || wunsch, alle: namen };
+}
+
+function zeile(d){
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td><input type="checkbox" checked></td><td>${d}<div class="hinweis" id="L_${d}"></div></td>
+    <td id="C_${d}" class="wait">…</td><td id="G_${d}" class="wait">…</td><td id="W_${d}" class="wait">…</td>`;
+  tr.querySelector('input').onchange = ev => { aktiv[d] = ev.target.checked; zeichnen(); };
+  aktiv[d] = true;
+  $('tab').appendChild(tr);
+}
+function setze(id, ok, text){ const z = $(id); z.className = ok ? 'ok' : 'no'; z.textContent = text; }
+
+// WebGL Test wie three.js TextureLoader: <img crossOrigin="anonymous"> -> texImage2D
+function webglTest(url){
+  return new Promise(res => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const gl = document.createElement('canvas').getContext('webgl');
+        const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        res([true, 'OK']);
+      } catch (e) { res([false, e.name]); }
+    };
+    img.onerror = () => res([false, 'Bild nicht geladen']);
+    img.src = url;
+  });
+}
+
+async function pruefen(d){
+  const basis = $('basis').value.replace(/\/?$/, '/');
+  const url = basis + d;
+  // 1 Capabilities
+  let name = d.replace(/_+/g, ' ');
+  try {
+    const r = await fetch(url + '?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetCapabilities', {mode:'cors', credentials:'omit'});
+    if (!r.ok) { setze('C_'+d, false, 'HTTP ' + r.status); log(`${d}: Capabilities HTTP ${r.status}`); }
+    else {
+      const x = await r.text(); const w = ebene(x, d); name = w.wahl;
+      setze('C_'+d, true, 'OK');
+      $('L_'+d).textContent = 'Ebene: ' + name;
+      log(`${d}: Capabilities OK, Ebenen: ${w.alle.join(' | ')}`);
+    }
+  } catch (e) { setze('C_'+d, false, e.name); log(`${d}: Capabilities Fehler ${e}`); }
+  // 2 GetMap per fetch (zeigt HTTP Status, z.B. 401)
+  const b = bbox();
+  const gm = url + '?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&FORMAT=image%2Fpng&TRANSPARENT=true'
+    + '&LAYERS=' + encodeURIComponent(name) + '&STYLES=&CRS=EPSG%3A2056&DPI=96'
+    + `&WIDTH=${PX}&HEIGHT=${PX}&BBOX=${b.join(',')}`;
+  try {
+    const r = await fetch(gm, {mode:'cors', credentials:'omit'});
+    const typ = r.headers.get('content-type') || '';
+    if (r.ok && typ.startsWith('image')) {
+      bilder[d] = await createImageBitmap(await r.blob());
+      setze('G_'+d, true, 'OK ' + r.status); log(`${d}: GetMap ${r.status} ${typ}`);
+    } else {
+      setze('G_'+d, false, 'HTTP ' + r.status); log(`${d}: GetMap ${r.status} ${typ} ${typ.includes('xml') ? (await r.text()).slice(0, 300) : ''}`);
+    }
+  } catch (e) { setze('G_'+d, false, e.name); log(`${d}: GetMap Fehler ${e}`); }
+  // 3 WebGL Textur
+  const [ok, t] = await webglTest(gm);
+  setze('W_'+d, ok, t); log(`${d}: WebGL Textur ${t}`);
+  zeichnen();
+}
+
+function zeichnen(){
+  const c = $('cv').getContext('2d');
+  c.fillStyle = '#fff'; c.fillRect(0, 0, PX, PX);
+  // Raster 10 m
+  const b = bbox(), m = PX / (b[2] - b[0]);
+  c.strokeStyle = '#eef2f7'; c.lineWidth = 1;
+  for (let x = Math.ceil(b[0] / 10) * 10; x < b[2]; x += 10) { const p = (x - b[0]) * m; c.beginPath(); c.moveTo(p, 0); c.lineTo(p, PX); c.stroke(); }
+  for (let y = Math.ceil(b[1] / 10) * 10; y < b[3]; y += 10) { const p = PX - (y - b[1]) * m; c.beginPath(); c.moveTo(0, p); c.lineTo(PX, p); c.stroke(); }
+  // WVZ zuoberst: in umgekehrter Reihenfolge zeichnen
+  const liste = Object.keys(bilder).reverse();
+  for (const d of liste) if (aktiv[d] !== false) c.drawImage(bilder[d], 0, 0);
+  c.fillStyle = '#334155'; c.font = '12px Segoe UI';
+  c.fillText(`E ${Math.round(b[0])} bis ${Math.round(b[2])}, N ${Math.round(b[1])} bis ${Math.round(b[3])}, Raster 10 m`, 8, PX - 8);
+}
+
+$('start').onclick = async () => {
+  $('tab').innerHTML = ''; bilder = {}; aktiv = {}; logz.length = 0;
+  log('Seite: ' + location.origin + '  ' + new Date().toLocaleString('de-CH'));
+  const dienste = $('dienste').value.split('\n').map(s => s.trim()).filter(Boolean);
+  dienste.forEach(zeile);
+  for (const d of dienste) await pruefen(d);
+  log('Fertig.');
+};
+$('kopieren').onclick = () => navigator.clipboard.writeText(logz.join('\n')).then(() => log('(in Zwischenablage kopiert)'));
+</script>
+</body>
+</html>
