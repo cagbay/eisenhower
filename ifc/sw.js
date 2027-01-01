@@ -1,6 +1,6 @@
 // Offline cache for the IFC Viewer web app. Version changes with every build.
 const PREFIX = 'ifc-viewer-v'; // own caches only: the viewer and the AR prototype share the address
-const CACHE = PREFIX + '13.0-270101-0136';
+const CACHE = PREFIX + '13.1-270101-1513';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192-v2.png', './icons/icon-512-v2.png', './icons/apple-touch-icon-v2.png', './icons/favicon-32-v2.png'];
 
 self.addEventListener('install', (e) => {
